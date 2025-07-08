@@ -226,3 +226,85 @@
 (define-read-only (get-claim-count)
   (var-get claim-counter)
 )
+
+(define-map repair-records
+  uint
+  {
+    warranty-id: uint,
+    repair-date: uint,
+    repair-type: (string-ascii 64),
+    description: (string-ascii 256),
+    cost: uint,
+    parts-replaced: (string-ascii 128),
+    technician: principal
+  }
+)
+
+(define-data-var repair-counter uint u0)
+
+(define-constant ERR-REPAIR-NOT-FOUND (err u109))
+(define-constant ERR-INVALID-COST (err u110))
+
+(define-public (record-repair
+  (warranty-id uint)
+  (repair-type (string-ascii 64))
+  (description (string-ascii 256))
+  (cost uint)
+  (parts-replaced (string-ascii 128))
+)
+  (let
+    (
+      (warranty (unwrap! (map-get? warranties warranty-id) ERR-WARRANTY-NOT-FOUND))
+      (repair-id (+ (var-get repair-counter) u1))
+      (current-block stacks-block-height)
+    )
+    (asserts! (is-eq tx-sender (get brand warranty)) ERR-NOT-AUTHORIZED)
+    (map-set repair-records repair-id
+      {
+        warranty-id: warranty-id,
+        repair-date: current-block,
+        repair-type: repair-type,
+        description: description,
+        cost: cost,
+        parts-replaced: parts-replaced,
+        technician: tx-sender
+      }
+    )
+    (var-set repair-counter repair-id)
+    (ok repair-id)
+  )
+)
+
+(define-read-only (get-repair-record (repair-id uint))
+  (map-get? repair-records repair-id)
+)
+
+(define-read-only (get-warranty-repair-count (warranty-id uint))
+  (fold count-repairs (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20) u0)
+)
+
+(define-private (count-repairs (repair-id uint) (count uint))
+  (if (is-some (get-repair-for-warranty repair-id))
+    (+ count u1)
+    count
+  )
+)
+
+(define-read-only (get-repair-for-warranty (repair-id uint))
+  (map-get? repair-records repair-id)
+)
+
+(define-read-only (get-total-repair-cost (warranty-id uint))
+  (fold sum-repair-costs (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10 u11 u12 u13 u14 u15 u16 u17 u18 u19 u20) u0)
+)
+
+(define-private (sum-repair-costs (repair-id uint) (total uint))
+  (match (map-get? repair-records repair-id)
+    repair (if (is-eq (get warranty-id repair) (var-get warranty-counter)) (+ total (get cost repair)) total)
+    total
+  )
+)
+
+(define-read-only (get-repair-count)
+  (var-get repair-counter)
+)
