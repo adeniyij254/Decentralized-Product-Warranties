@@ -308,3 +308,106 @@
 (define-read-only (get-repair-count)
   (var-get repair-counter)
 )
+
+
+(define-map warranty-extensions
+  uint
+  {
+    extension-type: (string-ascii 32),
+    extended-period: uint,
+    granted-date: uint,
+    granted-by: principal,
+    reason: (string-ascii 128)
+  }
+)
+
+(define-map customer-loyalty
+  principal
+  {
+    warranty-count: uint,
+    loyalty-tier: (string-ascii 16),
+    total-extensions: uint
+  }
+)
+
+(define-data-var extension-counter uint u0)
+
+(define-constant ERR-EXTENSION-EXISTS (err u111))
+(define-constant ERR-INVALID-EXTENSION (err u112))
+
+(define-public (grant-loyalty-extension (warranty-id uint) (extension-type (string-ascii 32)))
+  (let
+    (
+      (warranty (unwrap! (map-get? warranties warranty-id) ERR-WARRANTY-NOT-FOUND))
+      (owner (unwrap! (nft-get-owner? warranty-nft warranty-id) ERR-WARRANTY-NOT-FOUND))
+      (loyalty (default-to {warranty-count: u0, loyalty-tier: "bronze", total-extensions: u0} 
+                           (map-get? customer-loyalty owner)))
+      (extension-id (+ (var-get extension-counter) u1))
+      (extension-period (calculate-extension-period (get warranty-count loyalty) extension-type))
+    )
+    (asserts! (is-eq tx-sender (get brand warranty)) ERR-NOT-AUTHORIZED)
+    (asserts! (is-none (map-get? warranty-extensions warranty-id)) ERR-EXTENSION-EXISTS)
+    (asserts! (> extension-period u0) ERR-INVALID-EXTENSION)
+    
+    (map-set warranty-extensions warranty-id
+      {
+        extension-type: extension-type,
+        extended-period: extension-period,
+        granted-date: stacks-block-height,
+        granted-by: tx-sender,
+        reason: (get-extension-reason (get warranty-count loyalty))
+      }
+    )
+    
+    (map-set customer-loyalty owner
+      (merge loyalty {
+        warranty-count: (+ (get warranty-count loyalty) u1),
+        loyalty-tier: (get-loyalty-tier (+ (get warranty-count loyalty) u1)),
+        total-extensions: (+ (get total-extensions loyalty) u1)
+      })
+    )
+    
+    (var-set extension-counter extension-id)
+    (ok extension-period)
+  )
+)
+
+(define-private (calculate-extension-period (warranty-count uint) (extension-type (string-ascii 32)))
+  (if (is-eq extension-type "loyalty")
+    (if (>= warranty-count u5) u26280 
+        (if (>= warranty-count u3) u17520 
+            (if (>= warranty-count u1) u8760 u0)))
+    u0)
+)
+
+(define-private (get-loyalty-tier (warranty-count uint))
+  (if (>= warranty-count u10) "platinum"
+      (if (>= warranty-count u5) "gold"
+          (if (>= warranty-count u3) "silver" "bronze")))
+)
+
+(define-private (get-extension-reason (warranty-count uint))
+  (if (>= warranty-count u5) "VIP customer loyalty bonus"
+      (if (>= warranty-count u3) "Premium customer extension"
+          "Loyalty program benefit"))
+)
+
+(define-read-only (get-extended-expiry (warranty-id uint))
+  (match (map-get? warranties warranty-id)
+    warranty
+    (match (map-get? warranty-extensions warranty-id)
+      extension
+      (some (+ (+ (get purchase-date warranty) (get warranty-period warranty))
+               (get extended-period extension)))
+      (some (+ (get purchase-date warranty) (get warranty-period warranty))))
+    none
+  )
+)
+
+(define-read-only (get-customer-loyalty (customer principal))
+  (map-get? customer-loyalty customer)
+)
+
+(define-read-only (get-warranty-extension (warranty-id uint))
+  (map-get? warranty-extensions warranty-id)
+)
