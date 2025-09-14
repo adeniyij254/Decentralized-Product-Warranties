@@ -411,3 +411,103 @@
 (define-read-only (get-warranty-extension (warranty-id uint))
   (map-get? warranty-extensions warranty-id)
 )
+
+
+(define-map warranty-listings
+  uint
+  {
+    warranty-id: uint,
+    seller: principal,
+    price: uint,
+    listing-date: uint,
+    is-active: bool
+  }
+)
+
+(define-map marketplace-bids
+  uint
+  {
+    listing-id: uint,
+    bidder: principal,
+    bid-amount: uint,
+    bid-date: uint
+  }
+)
+
+(define-data-var listing-counter uint u0)
+(define-data-var bid-counter uint u0)
+
+(define-constant ERR-LISTING-NOT-FOUND (err u200))
+(define-constant ERR-INVALID-PRICE (err u201))
+(define-constant ERR-LISTING-INACTIVE (err u202))
+(define-constant ERR-INSUFFICIENT-PAYMENT (err u203))
+(define-constant ERR-BID-TOO-LOW (err u204))
+
+(define-public (list-warranty (warranty-id uint) (price uint))
+  (let
+    (
+      (warranty (unwrap! (map-get? warranties warranty-id) ERR-WARRANTY-NOT-FOUND))
+      (listing-id (+ (var-get listing-counter) u1))
+    )
+    (asserts! (is-eq (some tx-sender) (nft-get-owner? warranty-nft warranty-id)) ERR-NOT-OWNER)
+    (asserts! (is-warranty-valid warranty-id) ERR-WARRANTY-EXPIRED)
+    (asserts! (> price u0) ERR-INVALID-PRICE)
+    
+    (map-set warranty-listings listing-id
+      {
+        warranty-id: warranty-id,
+        seller: tx-sender,
+        price: price,
+        listing-date: stacks-block-height,
+        is-active: true
+      }
+    )
+    (var-set listing-counter listing-id)
+    (ok listing-id)
+  )
+)
+
+(define-public (purchase-warranty (listing-id uint))
+  (let
+    (
+      (listing (unwrap! (map-get? warranty-listings listing-id) ERR-LISTING-NOT-FOUND))
+      (warranty-id (get warranty-id listing))
+    )
+    (asserts! (get is-active listing) ERR-LISTING-INACTIVE)
+    (asserts! (is-warranty-valid warranty-id) ERR-WARRANTY-EXPIRED)
+    
+    (try! (stx-transfer? (get price listing) tx-sender (get seller listing)))
+    (try! (nft-transfer? warranty-nft warranty-id (get seller listing) tx-sender))
+    
+    (map-set warranty-listings listing-id
+      (merge listing { is-active: false })
+    )
+    (ok warranty-id)
+  )
+)
+
+(define-public (cancel-listing (listing-id uint))
+  (let
+    (
+      (listing (unwrap! (map-get? warranty-listings listing-id) ERR-LISTING-NOT-FOUND))
+    )
+    (asserts! (is-eq tx-sender (get seller listing)) ERR-NOT-AUTHORIZED)
+    (asserts! (get is-active listing) ERR-LISTING-INACTIVE)
+    
+    (map-set warranty-listings listing-id
+      (merge listing { is-active: false })
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-warranty-listing (listing-id uint))
+  (map-get? warranty-listings listing-id)
+)
+
+(define-read-only (get-marketplace-stats)
+  {
+    total-listings: (var-get listing-counter),
+    total-bids: (var-get bid-counter)
+  }
+)
