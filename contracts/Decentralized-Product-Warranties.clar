@@ -511,3 +511,134 @@
     total-bids: (var-get bid-counter)
   }
 )
+
+
+(define-map warranty-ratings
+  uint
+  {
+    warranty-id: uint,
+    rater: principal,
+    service-rating: uint,
+    response-time-rating: uint,
+    overall-satisfaction: uint,
+    comment: (string-ascii 256),
+    rating-date: uint,
+    verified-purchase: bool
+  }
+)
+
+(define-map brand-reputation
+  principal
+  {
+    total-ratings: uint,
+    average-service: uint,
+    average-response-time: uint,
+    average-satisfaction: uint,
+    reputation-score: uint,
+    last-updated: uint
+  }
+)
+
+(define-data-var rating-counter uint u0)
+
+(define-constant ERR-ALREADY-RATED (err u300))
+(define-constant ERR-INVALID-RATING (err u301))
+(define-constant ERR-CLAIM-NOT-PROCESSED (err u302))
+(define-constant ERR-NO-REPUTATION (err u303))
+
+(define-public (submit-warranty-rating
+  (warranty-id uint)
+  (service-rating uint)
+  (response-time-rating uint)
+  (overall-satisfaction uint)
+  (comment (string-ascii 256))
+)
+  (let
+    (
+      (warranty (unwrap! (get-warranty warranty-id) ERR-WARRANTY-NOT-FOUND))
+      (rating-id (+ (var-get rating-counter) u1))
+      (brand (get brand warranty))
+      (existing-reputation (default-to 
+        {total-ratings: u0, average-service: u0, average-response-time: u0, 
+         average-satisfaction: u0, reputation-score: u0, last-updated: u0}
+        (map-get? brand-reputation brand)))
+    )
+    (asserts! (is-eq (some tx-sender) (get-warranty-owner warranty-id))
+              ERR-NOT-OWNER)
+    (asserts! (is-none (map-get? warranty-ratings warranty-id)) ERR-ALREADY-RATED)
+    (asserts! (and (<= service-rating u5) (>= service-rating u1)) ERR-INVALID-RATING)
+    (asserts! (and (<= response-time-rating u5) (>= response-time-rating u1)) ERR-INVALID-RATING)
+    (asserts! (and (<= overall-satisfaction u5) (>= overall-satisfaction u1)) ERR-INVALID-RATING)
+    
+    (map-set warranty-ratings warranty-id
+      {
+        warranty-id: warranty-id,
+        rater: tx-sender,
+        service-rating: service-rating,
+        response-time-rating: response-time-rating,
+        overall-satisfaction: overall-satisfaction,
+        comment: comment,
+        rating-date: stacks-block-height,
+        verified-purchase: true
+      }
+    )
+    
+    (let
+      (
+        (new-total (+ (get total-ratings existing-reputation) u1))
+        (new-avg-service (calculate-new-average (get average-service existing-reputation) 
+                                                service-rating new-total))
+        (new-avg-response (calculate-new-average (get average-response-time existing-reputation) 
+                                                 response-time-rating new-total))
+        (new-avg-satisfaction (calculate-new-average (get average-satisfaction existing-reputation) 
+                                                     overall-satisfaction new-total))
+      )
+      (map-set brand-reputation brand
+        {
+          total-ratings: new-total,
+          average-service: new-avg-service,
+          average-response-time: new-avg-response,
+          average-satisfaction: new-avg-satisfaction,
+          reputation-score: (calculate-reputation-score new-avg-service new-avg-response new-avg-satisfaction),
+          last-updated: stacks-block-height
+        }
+      )
+    )
+    
+    (var-set rating-counter rating-id)
+    (ok rating-id)
+  )
+)
+
+(define-private (calculate-new-average (current-avg uint) (new-rating uint) (total-count uint))
+  (if (is-eq total-count u1)
+    new-rating
+    (/ (+ (* current-avg (- total-count u1)) new-rating) total-count))
+)
+
+(define-private (calculate-reputation-score (service uint) (response uint) (satisfaction uint))
+  (/ (+ (* service u40) (* response u30) (* satisfaction u30)) u100)
+)
+
+(define-read-only (get-warranty-rating (warranty-id uint))
+  (map-get? warranty-ratings warranty-id)
+)
+
+(define-read-only (get-brand-reputation (brand principal))
+  (map-get? brand-reputation brand)
+)
+
+(define-read-only (get-brand-reputation-score (brand principal))
+  (match (map-get? brand-reputation brand)
+    reputation (some (get reputation-score reputation))
+    none
+  )
+)
+
+(define-read-only (has-warranty-been-rated (warranty-id uint))
+  (is-some (map-get? warranty-ratings warranty-id))
+)
+
+(define-read-only (get-rating-count)
+  (var-get rating-counter)
+)
