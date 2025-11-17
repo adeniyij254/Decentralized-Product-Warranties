@@ -9,6 +9,10 @@ requirements = []
 path = 'contracts/Decentralized-Product-Warranties.clar'
 clarity_version = 3
 epoch = 3.1
+[contracts.warranty-fraud-detection]
+path = 'contracts/warranty-fraud-detection.clar'
+clarity_version = 3
+epoch = 3.1
 [repl.analysis]
 passes = ['check_checker']
 
